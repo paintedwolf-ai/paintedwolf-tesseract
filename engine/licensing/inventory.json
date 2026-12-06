@@ -2,13 +2,13 @@
   "schema_version": 1,
   "artifact": {
     "name": "paintedwolf-tesseract",
-    "version": "5.5.3+paintedwolf.1"
+    "version": "5.5.5+paintedwolf.1"
   },
   "components": [
     {
       "name": "Tesseract",
       "source": "tesseract",
-      "version": "5.5.3",
+      "version": "5.5.5",
       "license": "Apache-2.0",
       "homepage": "https://github.com/tesseract-ocr/tesseract",
       "notice": "licenses/LICENSE-tesseract"

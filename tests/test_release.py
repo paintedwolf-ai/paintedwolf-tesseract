@@ -10,7 +10,7 @@ from tests.helpers import ENGINE
 import release as RELEASE  # noqa: E402
 
 SHA = "a" * 40
-VERSION = "5.5.3+paintedwolf.1"
+VERSION = "5.5.5+paintedwolf.1"
 
 
 def environment(ref="refs/tags/v" + VERSION, **overrides):

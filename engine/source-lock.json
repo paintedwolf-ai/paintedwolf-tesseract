@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "upstream_version": "5.5.3",
+  "upstream_version": "5.5.5",
   "revision": 1,
   "platforms": ["linux-amd64", "linux-arm64"],
   "build_image": "alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8",
   "source_date_epoch": 1704067200,
   "sources": {
     "tesseract": {
-      "version": "5.5.3",
-      "url": "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.3.tar.gz",
-      "sha256": "9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884"
+      "version": "5.5.5",
+      "url": "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz",
+      "sha256": "b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79"
     },
     "leptonica": {
       "version": "1.87.0",
