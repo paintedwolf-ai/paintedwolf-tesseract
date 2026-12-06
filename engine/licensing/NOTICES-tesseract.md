@@ -1,9 +1,9 @@
-# Third-party notices — Painted Wolf Tesseract 5.5.3+paintedwolf.1
+# Third-party notices — Painted Wolf Tesseract 5.5.5+paintedwolf.1
 
 This archive contains a statically linked `tesseract` executable and its
 trained data. Each component's license text is in `licenses/`.
 
-## Tesseract 5.5.3
+## Tesseract 5.5.5
 
 Apache-2.0. Source: https://github.com/tesseract-ocr/tesseract. License text:
 `licenses/LICENSE-tesseract`.

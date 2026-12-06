@@ -13,7 +13,7 @@ from tests.helpers import ENGINE
 class InputsTest(unittest.TestCase):
     def test_checked_in_inputs_pass(self):
         result = ENGINE.check_inputs()
-        self.assertEqual(result["version"], "5.5.3+paintedwolf.1")
+        self.assertEqual(result["version"], "5.5.5+paintedwolf.1")
 
     def lock(self):
         return copy.deepcopy(ENGINE.load_lock())
@@ -87,7 +87,7 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(argv[:5], ["docker", "buildx", "build", "--platform", "linux/arm64"])
         passed = dict(argv[i + 1].split("=", 1) for i, value in enumerate(argv) if value == "--build-arg")
         self.assertEqual(passed["BASE_IMAGE"], lock["build_image"])
-        self.assertEqual(passed["ENGINE_VERSION"], "5.5.3+paintedwolf.1")
+        self.assertEqual(passed["ENGINE_VERSION"], "5.5.5+paintedwolf.1")
         self.assertEqual(passed["SOURCE_LOCK_SHA256"], "f" * 64)
         self.assertEqual(passed["OSD_SHA256"], lock["sources"]["tessdata_fast"]["files"]["osd.traineddata"]["sha256"])
         dockerfile = (ENGINE.ENGINE / "Dockerfile").read_text()
@@ -191,7 +191,7 @@ class ArchiveTest(unittest.TestCase):
 
     def test_functional_check_requires_the_fixture_words(self):
         path = helpers.write_archive(self.directory, "linux-amd64", self.inputs)
-        version = mock.Mock(returncode=0, stdout=b"tesseract 5.5.3\n leptonica-1.87.0\n", stderr=b"")
+        version = mock.Mock(returncode=0, stdout=b"tesseract 5.5.5\n leptonica-1.87.0\n", stderr=b"")
         with mock.patch.object(ENGINE.subprocess, "run", return_value=version), \
                 mock.patch.object(ENGINE, "recognize", return_value="Painted Wolf Code\nrotated capture of a key\n"):
             report = ENGINE.functional_check(path, self.inputs["lock"])
