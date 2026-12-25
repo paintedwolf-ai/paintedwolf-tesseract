@@ -11,8 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import engine as ENGINE  # noqa: E402
 
-TRAINED = {"eng.traineddata": b"english model", "osd.traineddata": b"orientation model"}
 LICENSES = {name: ("text of " + name).encode() for name in ENGINE.LICENSE_FILES}
+
+
+def trained_payload(lock):
+    return {name: ("model " + name).encode() for name in ENGINE.trained_data_files(lock)}
 
 
 def sha(data):
@@ -36,7 +39,7 @@ def elf(machine, interpreter=False):
 def inputs():
     """The real lock and notices, with trained data and license digests for the fakes."""
     lock = copy.deepcopy(ENGINE.load_lock())
-    for name, data in TRAINED.items():
+    for name, data in trained_payload(lock).items():
         lock["sources"]["tessdata_fast"]["files"][name] = {"sha256": sha(data), "bytes": len(data)}
     inventory = ENGINE.read_json(ENGINE.INVENTORY_PATH)
     inventory["notices"] = {name: sha(data) for name, data in LICENSES.items()}
@@ -55,7 +58,7 @@ def payload(platform, given, binary=None):
     files = {"ocr/VERSION": (version + "\n").encode(), "ocr/provenance.json": json.dumps(provenance).encode(),
              "ocr/source-lock.json": given["lock_bytes"], "ocr/NOTICES-tesseract.md": given["notices"],
              "ocr/bin/tesseract": binary}
-    files.update({"ocr/tessdata/" + name: data for name, data in TRAINED.items()})
+    files.update({"ocr/tessdata/" + name: data for name, data in trained_payload(lock).items()})
     files.update({"ocr/" + name: data for name, data in LICENSES.items()})
     return files
 
