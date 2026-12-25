@@ -15,6 +15,7 @@ ENGINE = ROOT / "engine"
 LOCK_PATH = ENGINE / "source-lock.json"
 INVENTORY_PATH = ENGINE / "licensing/inventory.json"
 NOTICES_PATH = ENGINE / "licensing/NOTICES-tesseract.md"
+README_PATH = ROOT / "README.md"
 FIXTURES = ROOT / "tests/fixtures"
 
 # Each released platform: its Docker platform and the ELF machine and host
@@ -26,12 +27,8 @@ PLATFORMS = {
                     "elf_machine": 183, "host_machines": {"aarch64", "arm64"}},
 }
 SOURCES = {"tesseract", "leptonica", "tessdata_fast", "musl", "gcc_runtime"}
-TRAINED_DATA = ("eng.traineddata", "osd.traineddata")
 LICENSE_FILES = ("licenses/LICENSE-tesseract", "licenses/LICENSE-leptonica", "licenses/COPYRIGHT-musl",
                  "licenses/GPL-3.0", "licenses/GCC-RUNTIME-LIBRARY-EXCEPTION-3.1")
-ARCHIVE_FILES = {"ocr/VERSION", "ocr/provenance.json", "ocr/source-lock.json", "ocr/NOTICES-tesseract.md",
-                 "ocr/bin/tesseract", *("ocr/tessdata/" + name for name in TRAINED_DATA),
-                 *("ocr/" + name for name in LICENSE_FILES)}
 ARCHIVE_DIRECTORIES = {"ocr", "ocr/bin", "ocr/tessdata", "ocr/licenses"}
 MAX_ARCHIVE_BYTES = 64 << 20
 MAX_MEMBER_BYTES = 64 << 20
@@ -41,6 +38,7 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 IMAGE = re.compile(r"[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}")
+TRAINED_DATA_NAME = re.compile(r"[a-z][a-z0-9_]*\.traineddata")
 
 
 class EngineError(ValueError):
@@ -79,6 +77,20 @@ def archive_name(version, platform):
     return "paintedwolf-tesseract-" + version + "-" + platform + ".tar.gz"
 
 
+def trained_data_files(lock):
+    return tuple(sorted(lock["sources"]["tessdata_fast"]["files"]))
+
+
+def trained_data_languages(lock):
+    return tuple(name.removesuffix(".traineddata") for name in trained_data_files(lock))
+
+
+def archive_files(lock):
+    return {"ocr/VERSION", "ocr/provenance.json", "ocr/source-lock.json", "ocr/NOTICES-tesseract.md",
+            "ocr/bin/tesseract", *("ocr/tessdata/" + name for name in trained_data_files(lock)),
+            *("ocr/" + name for name in LICENSE_FILES)}
+
+
 def _https(value):
     return isinstance(value, str) and value.startswith("https://")
 
@@ -111,10 +123,16 @@ def check_lock(lock):
     tessdata = sources["tessdata_fast"]
     require(isinstance(tessdata.get("commit"), str) and COMMIT.fullmatch(tessdata["commit"]),
             "source-lock.json: tessdata_fast commit must be a full commit")
-    require(set(tessdata.get("files", {})) == set(TRAINED_DATA), "source-lock.json: tessdata_fast files must be eng and osd")
-    for name, record in tessdata["files"].items():
-        require(_digest(record.get("sha256")) and type(record.get("bytes")) is int and record["bytes"] > 0,
+    files = tessdata.get("files")
+    require(isinstance(files, dict) and files, "source-lock.json: tessdata_fast files must not be empty")
+    for name, record in files.items():
+        require(isinstance(name, str) and TRAINED_DATA_NAME.fullmatch(name) is not None,
+                "source-lock.json: invalid trained data name " + str(name))
+        require(isinstance(record, dict) and _digest(record.get("sha256"))
+                and type(record.get("bytes")) is int and record["bytes"] > 0,
                 "source-lock.json: " + name + " needs a digest and size")
+    require({"eng.traineddata", "osd.traineddata"} <= set(files),
+            "source-lock.json: tessdata_fast files must include eng.traineddata and osd.traineddata")
     for name, keys in (("musl", ("copyright",)), ("gcc_runtime", ("gpl3", "exception"))):
         source = sources[name]
         require(isinstance(source.get("version"), str) and VERSION.fullmatch(source["version"]),
@@ -153,6 +171,10 @@ def check_inventory(lock, inventory, notices):
         expected = source["commit"] if component["source"] == "tessdata_fast" else source["version"]
         require(component.get("version") == expected,
                 "inventory.json: " + component["source"] + " version differs from the source lock")
+        if component["source"] == "tessdata_fast":
+            expected_name = "tessdata_fast (" + ", ".join(trained_data_languages(lock)) + ")"
+            require(component.get("name") == expected_name,
+                    "inventory.json: tessdata_fast name differs from locked languages")
         require(component.get("notice") in pinned, "inventory.json: " + component["source"] + " names no archived notice")
         require(isinstance(component.get("license"), str) and component["license"],
                 "inventory.json: " + component["source"] + " has no license")
@@ -164,9 +186,15 @@ def check_inventory(lock, inventory, notices):
     return inventory
 
 
+def check_readme(lock, readme):
+    expected = "`tessdata/*.traineddata` (" + ", ".join("`" + lang + "`" for lang in trained_data_languages(lock)) + ")"
+    require(expected in readme, "README.md: trained data list must match " + expected)
+
+
 def check_inputs():
     lock = load_lock()
     check_inventory(lock, read_json(INVENTORY_PATH), NOTICES_PATH.read_text())
+    check_readme(lock, README_PATH.read_text())
     for name in ("upright.pgm", "upside-down.pgm"):
         require((FIXTURES / name).read_bytes().startswith(b"P5\n"), "Fixture is not a binary PGM: " + name)
     return {"version": engine_version(lock), "source_lock_sha256": sha256_file(LOCK_PATH)}
@@ -185,8 +213,6 @@ def build_args(lock, lock_sha256):
         "LEPTONICA_URL": sources["leptonica"]["url"],
         "LEPTONICA_SHA256": sources["leptonica"]["sha256"],
         "TESSDATA_FAST_COMMIT": sources["tessdata_fast"]["commit"],
-        "ENG_SHA256": sources["tessdata_fast"]["files"]["eng.traineddata"]["sha256"],
-        "OSD_SHA256": sources["tessdata_fast"]["files"]["osd.traineddata"]["sha256"],
         "MUSL_COPYRIGHT_URL": sources["musl"]["copyright_url"],
         "MUSL_COPYRIGHT_SHA256": sources["musl"]["copyright_sha256"],
         "GPL3_URL": sources["gcc_runtime"]["gpl3_url"],
@@ -217,11 +243,12 @@ def build(platform, output):
     return archive
 
 
-def read_archive(path):
+def read_archive(path, lock):
     """Read an archive's files, refusing anything but plain files and directories under ocr/."""
     path = Path(path)
     require(path.is_file() and not path.is_symlink(), "Archive is not a regular file: " + str(path))
     require(path.stat().st_size <= MAX_ARCHIVE_BYTES, "Archive exceeds its size limit")
+    expected_files = archive_files(lock)
     files, directories = {}, set()
     with tarfile.open(path, "r:gz") as archive:
         for member in archive:
@@ -235,8 +262,9 @@ def read_archive(path):
             require(member.size <= MAX_MEMBER_BYTES, "Archive member exceeds its size limit: " + member.name)
             require(str(name) not in files, "Archive repeats a member: " + member.name)
             files[str(name)] = (archive.extractfile(member).read(), member.mode)
-    require(set(files) == ARCHIVE_FILES, "Archive file set differs: unexpected "
-            + ", ".join(sorted(set(files) - ARCHIVE_FILES)) + "; missing " + ", ".join(sorted(ARCHIVE_FILES - set(files))))
+    require(set(files) == expected_files, "Archive file set differs: unexpected "
+            + ", ".join(sorted(set(files) - expected_files)) + "; missing "
+            + ", ".join(sorted(expected_files - set(files))))
     require(directories <= ARCHIVE_DIRECTORIES, "Archive has unexpected directories")
     return files
 
@@ -267,12 +295,12 @@ def verify_archive(path, platform, inputs=None, run=True):
     version = engine_version(lock)
     path = Path(path)
     require(path.name == archive_name(version, platform), "Archive name differs from " + archive_name(version, platform))
-    files = read_archive(path)
+    files = read_archive(path, lock)
     content = {name: data for name, (data, _) in files.items()}
     require(content["ocr/VERSION"] == (version + "\n").encode(), "Archive VERSION differs from " + version)
     require(content["ocr/source-lock.json"] == lock_bytes, "Archive source lock differs from engine/source-lock.json")
     require(content["ocr/NOTICES-tesseract.md"] == notices, "Archive notices differ from engine/licensing")
-    for name in TRAINED_DATA:
+    for name in trained_data_files(lock):
         record = lock["sources"]["tessdata_fast"]["files"][name]
         data = content["ocr/tessdata/" + name]
         require(len(data) == record["bytes"] and sha256_bytes(data) == record["sha256"],
@@ -316,9 +344,19 @@ def recognize(binary, tessdata, image):
     return result.stdout.decode(errors="replace")
 
 
+def load_language(binary, tessdata, language, image):
+    argv = [str(binary), "stdin", "stdout", "--psm", "0" if language == "osd" else "6", "-l", language]
+    if language == "osd":
+        argv += ["-c", "min_orientation_margin=1"]
+    result = subprocess.run(argv, input=image.read_bytes(), capture_output=True, timeout=120,
+                            env={"TESSDATA_PREFIX": str(tessdata), "OMP_THREAD_LIMIT": "1", "PATH": "/usr/bin:/bin"})
+    require(result.returncode == 0,
+            "Engine failed to load language " + language + ": " + result.stderr.decode(errors="replace"))
+
+
 def functional_check(path, lock):
-    """Run the executable from a fresh extraction: report its version and read
-    the upright and upside-down fixtures."""
+    """Run the executable from a fresh extraction: report its version, load
+    every bundled language, and read the upright and upside-down fixtures."""
     with tempfile.TemporaryDirectory(prefix="tesseract-verify-") as scratch:
         with tarfile.open(path, "r:gz") as archive:
             # read_archive already admitted only plain files under ocr/.
@@ -337,7 +375,10 @@ def functional_check(path, lock):
             missing = [word for word in FIXTURE_WORDS if word not in text]
             require(not missing, "Engine did not read " + ", ".join(missing) + " from " + name + ": " + text.strip())
             read[name] = " ".join(text.split())
-        return {"version_report": report.strip().splitlines()[:2], "fixtures": read}
+        languages = list(trained_data_languages(lock))
+        for language in languages:
+            load_language(binary, root / "tessdata", language, FIXTURES / "upright.pgm")
+        return {"version_report": report.strip().splitlines()[:2], "fixtures": read, "languages": languages}
 
 
 def main():

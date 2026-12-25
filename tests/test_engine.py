@@ -13,7 +13,7 @@ from tests.helpers import ENGINE
 class InputsTest(unittest.TestCase):
     def test_checked_in_inputs_pass(self):
         result = ENGINE.check_inputs()
-        self.assertEqual(result["version"], "5.5.5+paintedwolf.1")
+        self.assertEqual(result["version"], "5.5.5+paintedwolf.2")
 
     def lock(self):
         return copy.deepcopy(ENGINE.load_lock())
@@ -42,6 +42,22 @@ class InputsTest(unittest.TestCase):
         with self.assertRaisesRegex(ENGINE.EngineError, "eng.traineddata needs a digest"):
             ENGINE.check_lock(lock)
 
+    def test_lock_refuses_invalid_or_missing_required_trained_data(self):
+        lock = self.lock()
+        lock["sources"]["tessdata_fast"]["files"] = {}
+        with self.assertRaisesRegex(ENGINE.EngineError, "must not be empty"):
+            ENGINE.check_lock(lock)
+
+        lock = self.lock()
+        lock["sources"]["tessdata_fast"]["files"]["../bad.traineddata"] = {"sha256": "a" * 64, "bytes": 1}
+        with self.assertRaisesRegex(ENGINE.EngineError, "invalid trained data name"):
+            ENGINE.check_lock(lock)
+
+        lock = self.lock()
+        del lock["sources"]["tessdata_fast"]["files"]["osd.traineddata"]
+        with self.assertRaisesRegex(ENGINE.EngineError, "must include eng.traineddata and osd.traineddata"):
+            ENGINE.check_lock(lock)
+
     def test_lock_refuses_an_unversioned_source_url(self):
         lock = self.lock()
         lock["sources"]["leptonica"]["url"] = "https://example.invalid/leptonica.tar.gz"
@@ -53,9 +69,23 @@ class InputsTest(unittest.TestCase):
 
     def test_inventory_follows_the_lock_version(self):
         lock, inventory, notices = self.inventory_case()
-        lock["revision"] = 2
+        lock["revision"] = 3
         with self.assertRaisesRegex(ENGINE.EngineError, "artifact identity differs"):
             ENGINE.check_inventory(lock, inventory, notices)
+
+    def test_inventory_trained_data_languages_follow_the_lock(self):
+        lock, inventory, notices = self.inventory_case()
+        del lock["sources"]["tessdata_fast"]["files"]["jpn.traineddata"]
+        with self.assertRaisesRegex(ENGINE.EngineError, "tessdata_fast name differs from locked languages"):
+            ENGINE.check_inventory(lock, inventory, notices)
+
+    def test_readme_trained_data_languages_follow_the_lock(self):
+        lock = self.lock()
+        readme = ENGINE.README_PATH.read_text()
+        ENGINE.check_readme(lock, readme)
+        del lock["sources"]["tessdata_fast"]["files"]["jpn.traineddata"]
+        with self.assertRaisesRegex(ENGINE.EngineError, "README.md: trained data list must match"):
+            ENGINE.check_readme(lock, readme)
 
     def test_inventory_pins_locked_license_texts(self):
         lock, inventory, notices = self.inventory_case()
@@ -87,12 +117,15 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(argv[:5], ["docker", "buildx", "build", "--platform", "linux/arm64"])
         passed = dict(argv[i + 1].split("=", 1) for i, value in enumerate(argv) if value == "--build-arg")
         self.assertEqual(passed["BASE_IMAGE"], lock["build_image"])
-        self.assertEqual(passed["ENGINE_VERSION"], "5.5.5+paintedwolf.1")
+        self.assertEqual(passed["ENGINE_VERSION"], "5.5.5+paintedwolf.2")
         self.assertEqual(passed["SOURCE_LOCK_SHA256"], "f" * 64)
-        self.assertEqual(passed["OSD_SHA256"], lock["sources"]["tessdata_fast"]["files"]["osd.traineddata"]["sha256"])
+        self.assertNotIn("ENG_SHA256", passed)
+        self.assertNotIn("OSD_SHA256", passed)
         dockerfile = (ENGINE.ENGINE / "Dockerfile").read_text()
         for key in passed:
             self.assertIn("ARG " + key, dockerfile)
+        self.assertNotIn("ENG_SHA256", dockerfile)
+        self.assertNotIn("OSD_SHA256", dockerfile)
 
 
 class ArchiveTest(unittest.TestCase):
@@ -193,13 +226,45 @@ class ArchiveTest(unittest.TestCase):
         path = helpers.write_archive(self.directory, "linux-amd64", self.inputs)
         version = mock.Mock(returncode=0, stdout=b"tesseract 5.5.5\n leptonica-1.87.0\n", stderr=b"")
         with mock.patch.object(ENGINE.subprocess, "run", return_value=version), \
-                mock.patch.object(ENGINE, "recognize", return_value="Painted Wolf Code\nrotated capture of a key\n"):
+                mock.patch.object(ENGINE, "recognize", return_value="Painted Wolf Code\nrotated capture of a key\n"), \
+                mock.patch.object(ENGINE, "load_language") as load_lang:
             report = ENGINE.functional_check(path, self.inputs["lock"])
         self.assertEqual(report["fixtures"]["upside-down.pgm"], "Painted Wolf Code rotated capture of a key")
+        expected_langs = list(ENGINE.trained_data_languages(self.inputs["lock"]))
+        self.assertEqual(report["languages"], expected_langs)
+        self.assertEqual([call.args[2] for call in load_lang.call_args_list], expected_langs)
         with mock.patch.object(ENGINE.subprocess, "run", return_value=version), \
                 mock.patch.object(ENGINE, "recognize", return_value="9POD JOM pejuled"):
             with self.assertRaisesRegex(ENGINE.EngineError, "did not read Painted"):
                 ENGINE.functional_check(path, self.inputs["lock"])
+
+    def test_functional_check_fails_when_any_language_fails_to_load(self):
+        path = helpers.write_archive(self.directory, "linux-amd64", self.inputs)
+        version = mock.Mock(returncode=0, stdout=b"tesseract 5.5.5\n leptonica-1.87.0\n", stderr=b"")
+
+        def fail_jpn(_binary, _tessdata, language, _image):
+            if language == "jpn":
+                raise ENGINE.EngineError("Engine failed to load language jpn: bad model")
+
+        with mock.patch.object(ENGINE.subprocess, "run", return_value=version), \
+                mock.patch.object(ENGINE, "recognize", return_value="Painted Wolf Code\nrotated capture of a key\n"), \
+                mock.patch.object(ENGINE, "load_language", side_effect=fail_jpn):
+            with self.assertRaisesRegex(ENGINE.EngineError, "failed to load language jpn"):
+                ENGINE.functional_check(path, self.inputs["lock"])
+
+    def test_load_language_uses_osd_mode_for_osd_and_fails_on_nonzero_exit(self):
+        ok = mock.Mock(returncode=0, stdout=b"", stderr=b"")
+        with mock.patch.object(ENGINE.subprocess, "run", return_value=ok) as run_mock:
+            ENGINE.load_language(Path("/bin/tesseract"), Path("/tess"), "osd", ENGINE.FIXTURES / "upright.pgm")
+            ENGINE.load_language(Path("/bin/tesseract"), Path("/tess"), "deu", ENGINE.FIXTURES / "upright.pgm")
+        self.assertEqual(run_mock.call_args_list[0].args[0],
+                         ["/bin/tesseract", "stdin", "stdout", "--psm", "0", "-l", "osd", "-c", "min_orientation_margin=1"])
+        self.assertEqual(run_mock.call_args_list[1].args[0],
+                         ["/bin/tesseract", "stdin", "stdout", "--psm", "6", "-l", "deu"])
+        bad = mock.Mock(returncode=1, stdout=b"", stderr=b"Failed loading language 'deu'")
+        with mock.patch.object(ENGINE.subprocess, "run", return_value=bad):
+            with self.assertRaisesRegex(ENGINE.EngineError, "failed to load language deu"):
+                ENGINE.load_language(Path("/bin/tesseract"), Path("/tess"), "deu", ENGINE.FIXTURES / "upright.pgm")
 
     def test_functional_check_requires_the_locked_versions(self):
         path = helpers.write_archive(self.directory, "linux-amd64", self.inputs)

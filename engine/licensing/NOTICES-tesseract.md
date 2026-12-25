@@ -1,4 +1,4 @@
-# Third-party notices — Painted Wolf Tesseract 5.5.5+paintedwolf.1
+# Third-party notices — Painted Wolf Tesseract 5.5.5+paintedwolf.2
 
 This archive contains a statically linked `tesseract` executable and its
 trained data. Each component's license text is in `licenses/`.
@@ -13,7 +13,7 @@ Apache-2.0. Source: https://github.com/tesseract-ocr/tesseract. License text:
 BSD-2-Clause. Source: https://github.com/DanBloomberg/leptonica. Built without
 any image codec. License text: `licenses/LICENSE-leptonica`.
 
-## tessdata_fast (eng, osd) 87416418657359cb625c412a48b6e1d6d41c29bd
+## tessdata_fast (ara, chi_sim, deu, eng, fra, jpn, osd, rus, spa) 87416418657359cb625c412a48b6e1d6d41c29bd
 
 Apache-2.0. Source: https://github.com/tesseract-ocr/tessdata_fast. License
 text: `licenses/LICENSE-tesseract`.

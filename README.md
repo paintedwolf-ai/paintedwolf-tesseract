@@ -14,7 +14,7 @@ holds one `ocr/` tree:
 | Path | Content |
 |---|---|
 | `bin/tesseract` | Tesseract with Leptonica, linked statically against musl and the GCC runtime libraries |
-| `tessdata/eng.traineddata`, `tessdata/osd.traineddata` | English and orientation models from `tessdata_fast` |
+| `tessdata/*.traineddata` (`ara`, `chi_sim`, `deu`, `eng`, `fra`, `jpn`, `osd`, `rus`, `spa`) | Language and orientation models from `tessdata_fast` |
 | `licenses/` | The license text of every component |
 | `NOTICES-tesseract.md` | Third-party notices |
 | `source-lock.json` | The exact inputs the archive was built from |
@@ -57,15 +57,17 @@ so two builds on different days can differ in their compiled bytes.
 - `provenance.json`, against the actual executable.
 
 On a Linux host of the archive's own architecture it also extracts the archive,
-checks the version report, and reads the upright and upside-down text fixtures in
+checks the version report, loads every bundled trained-data model with the built
+engine, and reads the upright and upside-down text fixtures in
 [`tests/fixtures/`](tests/fixtures/).
 
 ## Changing an input
 
 Edit `engine/source-lock.json`, raising `revision` for any change that alters the
-archive, and update [`engine/licensing/`](engine/licensing/) to match: the
-inventory's artifact version, component versions and license digests, and the
-notices' headings. `./task check` refuses a lock, inventory, or notices that
+archive, and update [`engine/licensing/`](engine/licensing/) and `README.md` to
+match: the inventory's artifact version, component versions, bundled language
+list and license digests, the notices' headings, and the README trained-data
+list. `./task check` refuses a lock, inventory, notices, or README that
 disagree. Open a pull request: the `Release` workflow qualifies it on both
 architectures.
 

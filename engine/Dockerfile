@@ -19,8 +19,6 @@ ARG LEPTONICA_VERSION
 ARG LEPTONICA_URL
 ARG LEPTONICA_SHA256
 ARG TESSDATA_FAST_COMMIT
-ARG ENG_SHA256
-ARG OSD_SHA256
 ARG MUSL_COPYRIGHT_URL
 ARG MUSL_COPYRIGHT_SHA256
 ARG GPL3_URL
@@ -29,7 +27,7 @@ ARG GCC_EXCEPTION_URL
 ARG GCC_EXCEPTION_SHA256
 ARG SOURCE_DATE_EPOCH
 
-RUN apk add --no-cache build-base autoconf automake libtool pkgconf curl tar gzip
+RUN apk add --no-cache build-base autoconf automake libtool pkgconf curl tar gzip jq
 
 WORKDIR /src
 
@@ -62,12 +60,17 @@ RUN set -eu; \
     cp /opt/tess/bin/tesseract /out/ocr/bin/tesseract; \
     strip /out/ocr/bin/tesseract; \
     cd /out/ocr/tessdata; \
-    for name in eng osd; do \
-      curl -fsSL -o "${name}.traineddata" \
-        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/${TESSDATA_FAST_COMMIT}/${name}.traineddata"; \
-    done; \
-    echo "${ENG_SHA256}  eng.traineddata" | sha256sum -c -; \
-    echo "${OSD_SHA256}  osd.traineddata" | sha256sum -c -; \
+    jq -r '.sources.tessdata_fast.files | to_entries | sort_by(.key)[] | "\(.key)\t\(.value.sha256)\t\(.value.bytes)"' \
+      /in/source-lock.json > /tmp/tessdata.tsv; \
+    test -s /tmp/tessdata.tsv; \
+    while IFS="$(printf '\t')" read -r name sha expected_bytes; do \
+      curl -fsSL -o "${name}" \
+        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/${TESSDATA_FAST_COMMIT}/${name}"; \
+      echo "${sha}  ${name}" | sha256sum -c -; \
+      actual_bytes="$(stat -c %s "${name}")"; \
+      [ "${actual_bytes}" = "${expected_bytes}" ]; \
+    done < /tmp/tessdata.tsv; \
+    rm /tmp/tessdata.tsv; \
     cd /out/ocr/licenses; \
     cp "/src/tesseract-${TESSERACT_VERSION}/LICENSE" LICENSE-tesseract; \
     cp "/src/leptonica-${LEPTONICA_VERSION}/leptonica-license.txt" LICENSE-leptonica; \
