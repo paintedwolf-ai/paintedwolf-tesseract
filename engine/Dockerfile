@@ -19,12 +19,6 @@ ARG LEPTONICA_VERSION
 ARG LEPTONICA_URL
 ARG LEPTONICA_SHA256
 ARG TESSDATA_FAST_COMMIT
-ARG MUSL_COPYRIGHT_URL
-ARG MUSL_COPYRIGHT_SHA256
-ARG GPL3_URL
-ARG GPL3_SHA256
-ARG GCC_EXCEPTION_URL
-ARG GCC_EXCEPTION_SHA256
 ARG SOURCE_DATE_EPOCH
 
 RUN apk add --no-cache build-base autoconf automake libtool pkgconf curl tar gzip jq
@@ -53,7 +47,8 @@ RUN cd "tesseract-${TESSERACT_VERSION}" \
       CXXFLAGS="-O2 -ffile-prefix-map=/src=." \
  && make -j"$(nproc)" LDFLAGS="-all-static" && make install
 
-COPY source-lock.json licensing/NOTICES-tesseract.md /in/
+COPY source-lock.json /in/source-lock.json
+COPY licensing/ /in/licensing/
 RUN set -eu; \
     echo "${SOURCE_LOCK_SHA256}  /in/source-lock.json" | sha256sum -c -; \
     mkdir -p /out/ocr/bin /out/ocr/tessdata /out/ocr/licenses; \
@@ -74,13 +69,19 @@ RUN set -eu; \
     cd /out/ocr/licenses; \
     cp "/src/tesseract-${TESSERACT_VERSION}/LICENSE" LICENSE-tesseract; \
     cp "/src/leptonica-${LEPTONICA_VERSION}/leptonica-license.txt" LICENSE-leptonica; \
-    curl -fsSL -o COPYRIGHT-musl "${MUSL_COPYRIGHT_URL}"; \
-    echo "${MUSL_COPYRIGHT_SHA256}  COPYRIGHT-musl" | sha256sum -c -; \
-    curl -fsSL -o GPL-3.0 "${GPL3_URL}"; \
-    echo "${GPL3_SHA256}  GPL-3.0" | sha256sum -c -; \
-    curl -fsSL -o GCC-RUNTIME-LIBRARY-EXCEPTION-3.1 "${GCC_EXCEPTION_URL}"; \
-    echo "${GCC_EXCEPTION_SHA256}  GCC-RUNTIME-LIBRARY-EXCEPTION-3.1" | sha256sum -c -; \
-    cp /in/source-lock.json /in/NOTICES-tesseract.md /out/ocr/
+    jq -r '[ \
+      [.sources.musl.copyright_path, .sources.musl.copyright_sha256], \
+      [.sources.gcc_runtime.gpl3_path, .sources.gcc_runtime.gpl3_sha256], \
+      [.sources.gcc_runtime.exception_path, .sources.gcc_runtime.exception_sha256] \
+    ][] | "\(.[0])\t\(.[1])"' /in/source-lock.json > /tmp/licenses.tsv; \
+    test -s /tmp/licenses.tsv; \
+    while IFS="$(printf '\t')" read -r relpath sha; do \
+      name="${relpath#engine/licensing/}"; \
+      cp "/in/licensing/${name}" "${name}"; \
+      echo "${sha}  ${name}" | sha256sum -c -; \
+    done < /tmp/licenses.tsv; \
+    rm /tmp/licenses.tsv; \
+    cp /in/source-lock.json /in/licensing/NOTICES-tesseract.md /out/ocr/
 
 # provenance.json records what went into the archive, including the Alpine
 # packages the toolchain came from, which the base image digest does not fix.

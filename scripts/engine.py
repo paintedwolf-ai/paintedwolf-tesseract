@@ -39,6 +39,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 IMAGE = re.compile(r"[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}")
 TRAINED_DATA_NAME = re.compile(r"[a-z][a-z0-9_]*\.traineddata")
+LICENSE_PATH = re.compile(r"engine/licensing/[A-Za-z0-9._-]+")
+LOCKED_LICENSE_KEYS = (("musl", ("copyright",)), ("gcc_runtime", ("gpl3", "exception")))
 
 
 class EngineError(ValueError):
@@ -99,6 +101,16 @@ def _digest(value):
     return isinstance(value, str) and HEX64.fullmatch(value) is not None
 
 
+def _license_path(value):
+    return isinstance(value, str) and LICENSE_PATH.fullmatch(value) is not None
+
+
+def locked_license_files(lock):
+    sources = lock["sources"]
+    return [(sources[name][key + "_path"], sources[name][key + "_sha256"])
+            for name, keys in LOCKED_LICENSE_KEYS for key in keys]
+
+
 def check_lock(lock):
     require(lock.get("schema_version") == 1, "source-lock.json: unsupported schema_version")
     require(isinstance(lock.get("upstream_version"), str) and VERSION.fullmatch(lock["upstream_version"]),
@@ -133,13 +145,15 @@ def check_lock(lock):
                 "source-lock.json: " + name + " needs a digest and size")
     require({"eng.traineddata", "osd.traineddata"} <= set(files),
             "source-lock.json: tessdata_fast files must include eng.traineddata and osd.traineddata")
-    for name, keys in (("musl", ("copyright",)), ("gcc_runtime", ("gpl3", "exception"))):
+    for name, keys in LOCKED_LICENSE_KEYS:
         source = sources[name]
         require(isinstance(source.get("version"), str) and VERSION.fullmatch(source["version"]),
                 "source-lock.json: " + name + " version must be MAJOR.MINOR.PATCH")
         for key in keys:
-            require(_https(source.get(key + "_url")) and _digest(source.get(key + "_sha256")),
-                    "source-lock.json: " + name + " " + key + " needs an https url and digest")
+            require(key + "_url" not in source,
+                    "source-lock.json: " + name + " " + key + " must use an in-repository path, not a url")
+            require(_license_path(source.get(key + "_path")) and _digest(source.get(key + "_sha256")),
+                    "source-lock.json: " + name + " " + key + " needs an engine/licensing path and digest")
     return lock
 
 
@@ -159,11 +173,9 @@ def check_inventory(lock, inventory, notices):
     require(set(pinned) == set(LICENSE_FILES) and all(_digest(value) for value in pinned.values()),
             "inventory.json: notices must pin every archived license text")
     sources = lock["sources"]
-    locked_texts = {"licenses/COPYRIGHT-musl": sources["musl"]["copyright_sha256"],
-                    "licenses/GPL-3.0": sources["gcc_runtime"]["gpl3_sha256"],
-                    "licenses/GCC-RUNTIME-LIBRARY-EXCEPTION-3.1": sources["gcc_runtime"]["exception_sha256"]}
+    locked_texts = {"licenses/" + Path(path).name: digest for path, digest in locked_license_files(lock)}
     for path, digest in locked_texts.items():
-        require(pinned[path] == digest, "inventory.json: " + path + " digest differs from the source lock")
+        require(pinned.get(path) == digest, "inventory.json: " + path + " digest differs from the source lock")
     require(notices.startswith("# Third-party notices — Painted Wolf Tesseract " + version + "\n"),
             "NOTICES-tesseract.md: heading must name version " + version)
     for component in components:
@@ -191,8 +203,15 @@ def check_readme(lock, readme):
     require(expected in readme, "README.md: trained data list must match " + expected)
 
 
+def check_license_files(lock, root=ROOT):
+    for relpath, digest in locked_license_files(lock):
+        path = Path(root) / relpath
+        require(sha256_file(path) == digest, relpath + " digest differs from the source lock")
+
+
 def check_inputs():
     lock = load_lock()
+    check_license_files(lock)
     check_inventory(lock, read_json(INVENTORY_PATH), NOTICES_PATH.read_text())
     check_readme(lock, README_PATH.read_text())
     for name in ("upright.pgm", "upside-down.pgm"):
@@ -213,12 +232,6 @@ def build_args(lock, lock_sha256):
         "LEPTONICA_URL": sources["leptonica"]["url"],
         "LEPTONICA_SHA256": sources["leptonica"]["sha256"],
         "TESSDATA_FAST_COMMIT": sources["tessdata_fast"]["commit"],
-        "MUSL_COPYRIGHT_URL": sources["musl"]["copyright_url"],
-        "MUSL_COPYRIGHT_SHA256": sources["musl"]["copyright_sha256"],
-        "GPL3_URL": sources["gcc_runtime"]["gpl3_url"],
-        "GPL3_SHA256": sources["gcc_runtime"]["gpl3_sha256"],
-        "GCC_EXCEPTION_URL": sources["gcc_runtime"]["exception_url"],
-        "GCC_EXCEPTION_SHA256": sources["gcc_runtime"]["exception_sha256"],
         "SOURCE_DATE_EPOCH": str(lock["source_date_epoch"]),
     }
 

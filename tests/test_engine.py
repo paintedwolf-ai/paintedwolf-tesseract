@@ -64,6 +64,30 @@ class InputsTest(unittest.TestCase):
         with self.assertRaisesRegex(ENGINE.EngineError, "name its version"):
             ENGINE.check_lock(lock)
 
+    def test_lock_refuses_license_urls_or_invalid_paths(self):
+        lock = self.lock()
+        lock["sources"]["musl"]["copyright_url"] = "https://example.invalid/COPYRIGHT"
+        with self.assertRaisesRegex(ENGINE.EngineError, "in-repository path, not a url"):
+            ENGINE.check_lock(lock)
+
+        lock = self.lock()
+        lock["sources"]["gcc_runtime"]["gpl3_path"] = "../outside/GPL-3.0"
+        with self.assertRaisesRegex(ENGINE.EngineError, "needs an engine/licensing path and digest"):
+            ENGINE.check_lock(lock)
+
+    def test_check_license_files_refuses_altered_text(self):
+        lock = self.lock()
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            licensing = root / "engine/licensing"
+            licensing.mkdir(parents=True)
+            for relpath, _ in ENGINE.locked_license_files(lock):
+                (root / relpath).write_bytes((ENGINE.ROOT / relpath).read_bytes())
+            ENGINE.check_license_files(lock, root)
+            (root / "engine/licensing/COPYRIGHT-musl").write_bytes(b"altered")
+            with self.assertRaisesRegex(ENGINE.EngineError, "COPYRIGHT-musl digest differs"):
+                ENGINE.check_license_files(lock, root)
+
     def inventory_case(self):
         return (self.lock(), ENGINE.read_json(ENGINE.INVENTORY_PATH), ENGINE.NOTICES_PATH.read_text())
 
@@ -121,11 +145,14 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(passed["SOURCE_LOCK_SHA256"], "f" * 64)
         self.assertNotIn("ENG_SHA256", passed)
         self.assertNotIn("OSD_SHA256", passed)
+        removed = ("ENG_SHA256", "OSD_SHA256", "MUSL_COPYRIGHT_URL", "MUSL_COPYRIGHT_SHA256",
+                   "GPL3_URL", "GPL3_SHA256", "GCC_EXCEPTION_URL", "GCC_EXCEPTION_SHA256")
         dockerfile = (ENGINE.ENGINE / "Dockerfile").read_text()
         for key in passed:
             self.assertIn("ARG " + key, dockerfile)
-        self.assertNotIn("ENG_SHA256", dockerfile)
-        self.assertNotIn("OSD_SHA256", dockerfile)
+        for key in removed:
+            self.assertNotIn(key, passed)
+            self.assertNotIn(key, dockerfile)
 
 
 class ArchiveTest(unittest.TestCase):
